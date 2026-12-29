@@ -192,6 +192,9 @@ function renderProgramSelector() {
       subtitle: "Prépare ton terrain",
       themeClass: "theme-fondation"
     },
+    cycle1: { id:"cycle1", name:"CYCLE 1", subtitle:"Prendre conscience", themeClass:"theme-cycle1" },
+    cycle2: { id:"cycle2", name:"CYCLE 2", subtitle:"Te reconnecter", themeClass:"theme-cycle2" },
+    cycle3: { id:"cycle3", name:"CYCLE 3", subtitle:"Reprendre ta place", themeClass:"theme-cycle3" },
     origine: {
       id: "origine",
       name: "ORIGINE",
@@ -482,15 +485,16 @@ function applyAppBranding() {
   }
 
   const favicon = document.getElementById("app-favicon");
-  if (favicon) favicon.href = APP_ICON_192;
+  if (favicon) favicon.href = APP.FAVICON || APP_ICON_192;
 
   const appleTouchIcon = document.getElementById("app-apple-touch-icon");
   if (appleTouchIcon) appleTouchIcon.href = APP_ICON_192;
 
   const footerLogo = document.getElementById("footer-logo");
   if (footerLogo) {
-    footerLogo.src = APP_ICON_192;
-    footerLogo.alt = APP_NAME;
+    footerLogo.src = APP.FOOTER_LOGO || APP_ICON_192;
+    footerLogo.alt = APP.FOOTER_LOGO ? "RECONNEXION" : APP_NAME;
+    footerLogo.classList.toggle("footer-logo--reconnexion", Boolean(APP.FOOTER_LOGO));
   }
 
   const dayTotalElement = document.getElementById("day-total");
@@ -501,7 +505,7 @@ function applyAppBranding() {
   if (supportLink) {
     supportLink.href = APP_SUPPORT_URL;
 
-    if (APP_SUPPORT_URL === "#fondation-support") {
+    if (APP_SUPPORT_URL === "#fondation-support" || APP_SUPPORT_URL.startsWith("#cycle-support-")) {
       supportLink.removeAttribute("target");
       supportLink.removeAttribute("rel");
     } else {
@@ -510,6 +514,98 @@ function applyAppBranding() {
     }
   }
 }
+
+const ORACLE_SCRIPT_URL = "https://iscobia.github.io/MLFlux-light/oracle-deck.js";
+const ORACLE_CARDS_BASE = "https://iscobia.github.io/MLFlux-light/cards/";
+const ORACLE_UNLOCK_CODE = "M0nDeckDecouverte";
+const ORACLE_UNLOCK_KEY = "reconnexion_oracle_unlocked_v1";
+let oracleComponentPromise = null;
+const oracleImageUrls = new Map();
+const oracleImageLoads = new Map();
+
+function installOracleNoStoreImageLoader() {
+  const Deck = customElements.get("oracle-deck");
+  if (!Deck || Deck.prototype.__reconnexionNoStoreImages) return;
+  const originalRender = Deck.prototype.render;
+  Deck.prototype.render = function (...args) {
+    const result = originalRender.apply(this, args);
+    this.shadowRoot?.querySelectorAll("img[data-oracle-src]").forEach((image) => {
+      const url = image.dataset.oracleSrc;
+      if (!url) return;
+      if (oracleImageUrls.has(url)) { image.src = oracleImageUrls.get(url); return; }
+      image.dataset.oracleLoading = "true";
+      if (!oracleImageLoads.has(url)) {
+        oracleImageLoads.set(url, fetch(url, { cache: "no-store", mode: "cors", credentials: "omit" })
+          .then((response) => { if (!response.ok) throw new Error("Image indisponible"); return response.blob(); })
+          .then((blob) => { const objectUrl = URL.createObjectURL(blob); oracleImageUrls.set(url, objectUrl); return objectUrl; })
+          .finally(() => oracleImageLoads.delete(url)));
+      }
+      oracleImageLoads.get(url).then((objectUrl) => { if (image.isConnected) image.src = objectUrl; })
+        .catch(() => { image.alt = "Image Oracle indisponible"; });
+    });
+    return result;
+  };
+  Object.defineProperty(Deck.prototype, "__reconnexionNoStoreImages", { value: true });
+}
+
+function loadOracleComponent() {
+  if (customElements.get("oracle-deck")) { installOracleNoStoreImageLoader(); return Promise.resolve(); }
+  if (oracleComponentPromise) return oracleComponentPromise;
+  oracleComponentPromise = fetch(ORACLE_SCRIPT_URL, { cache: "no-store", mode: "cors", credentials: "omit" })
+    .then((response) => { if (!response.ok) throw new Error("Le jeu est temporairement inaccessible."); return response.text(); })
+    .then((source) => {
+      const marker = `src="\${this.assetsBase}card-\${String(card.id).padStart(2,'0')}.jpg"`;
+      if (!source.includes(marker)) throw new Error("Le format du script Oracle a changé.");
+      const patched = source.replace(marker, `data-oracle-src="\${this.assetsBase}card-\${String(card.id).padStart(2,'0')}.jpg"`);
+      return new Promise((resolve, reject) => {
+        const blobUrl = URL.createObjectURL(new Blob([patched], { type: "text/javascript" }));
+        const script = document.createElement("script");
+        script.onload = () => { URL.revokeObjectURL(blobUrl); installOracleNoStoreImageLoader(); resolve(); };
+        script.onerror = () => { URL.revokeObjectURL(blobUrl); reject(new Error("Impossible de charger le jeu Oracle.")); };
+        script.src = blobUrl; document.head.appendChild(script);
+      });
+    });
+  return oracleComponentPromise;
+}
+
+window.mountOracleDeck = async function (mount) {
+  if (!mount || mount.querySelector("oracle-deck")) return;
+  mount.setAttribute("aria-busy", "true");
+  try {
+    await loadOracleComponent();
+    const deck = document.createElement("oracle-deck");
+    deck.setAttribute("lang", "fr"); deck.setAttribute("cards-base", ORACLE_CARDS_BASE);
+    mount.replaceChildren(deck);
+  } catch (error) { mount.textContent = "Le jeu n’a pas pu être chargé. Réessaie lorsque tu seras en ligne."; }
+  finally { mount.removeAttribute("aria-busy"); }
+};
+
+function initOracleUnlockZone() {
+  const zone = document.getElementById("oracle-zone");
+  if (!zone) return;
+  const eligible = ["emergence", "envol", "cycle1", "cycle2", "cycle3"].includes(window.APP_ID);
+  if (!eligible) return;
+  zone.hidden = false;
+  const form = document.getElementById("oracle-unlock-form");
+  const input = document.getElementById("oracle-unlock-code");
+  const gate = form;
+  const game = document.getElementById("oracle-game-shell");
+  const patienceMessage = document.getElementById("oracle-patience-message");
+  patienceMessage.hidden = false;
+  const unlock = () => {
+    try { localStorage.setItem(ORACLE_UNLOCK_KEY, "1"); } catch (_) {}
+    gate.hidden = true; game.hidden = false; zone.classList.add("is-unlocked");
+    patienceMessage.hidden = true;
+    window.mountOracleDeck(game.querySelector("[data-oracle-deck-mount]"));
+  };
+  if (localStorage.getItem(ORACLE_UNLOCK_KEY) === "1") unlock();
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (input.value.trim() === ORACLE_UNLOCK_CODE) unlock();
+    else document.getElementById("oracle-unlock-status").textContent = "Ce code ne correspond pas. Vérifie-le et réessaie.";
+  });
+}
+window.addEventListener("pagehide", () => { oracleImageUrls.forEach((url) => URL.revokeObjectURL(url)); oracleImageUrls.clear(); });
 
 let errorBannerInitialized = false;
 let latestTechnicalError = null;
@@ -784,6 +880,7 @@ function initApp() {
 
   renderProgramSelector();
   applyAppBranding();
+  initOracleUnlockZone();
 
   if (typeof setupNotificationUI === 'function') {
     console.log('✅ notifications disponibles');
@@ -1095,7 +1192,7 @@ document.addEventListener('DOMContentLoaded', async function() {
     debugOneSignal();
 
     const supportLink = document.getElementById("support-link");
-    if (supportLink && APP_SUPPORT_URL === "#fondation-support") {
+    if (supportLink && (APP_SUPPORT_URL === "#fondation-support" || APP_SUPPORT_URL.startsWith("#cycle-support-"))) {
       supportLink.addEventListener("click", function (event) {
         event.preventDefault();
         if (window.FondationSupportOverlay) {
@@ -1886,6 +1983,14 @@ function renderNotesJournal(selectedDay = null, shouldFocus = false) {
       if (currentDayElement) currentDayElement.textContent = jour;
       if (dayCurrentElement) dayCurrentElement.textContent = jour;
       if (dayTotalElement) dayTotalElement.textContent = String(APP.TOTAL_DAYS || 0);
+      const progress = Math.max(0, Math.min(100, (Number(jour) / Math.max(1, Number(APP.TOTAL_DAYS || 0))) * 100));
+      const progressFill = document.getElementById('day-progress-fill');
+      const progressBar = document.querySelector('.day-progress[role="progressbar"]');
+      if (progressFill) progressFill.style.width = `${progress}%`;
+      if (progressBar) {
+        progressBar.setAttribute('aria-valuenow', String(jour));
+        progressBar.setAttribute('aria-valuemax', String(APP.TOTAL_DAYS || 0));
+      }
       if (challengeTitleElement) challengeTitleElement.textContent = defi.titre;
       if (challengeDescriptionElement) challengeDescriptionElement.textContent = defi.description;
 // ✅ Mettre à jour le bouton selon l'état du jour affiché
@@ -2356,13 +2461,19 @@ function renderNotesJournal(selectedDay = null, shouldFocus = false) {
       event.preventDefault();
       deferredPrompt = event;
       installButton.style.display = 'block';
-      const footer = document.querySelector('.app-footer');
-      if (footer) {
-        const footerContent = footer.querySelector('.footer-content');
-        if (footerContent) {
-          footer.insertBefore(installButton, footerContent);
-        } else {
-          footer.prepend(installButton);
+      const programSelector = document.getElementById('program-selector');
+      if (programSelector) {
+        installButton.style.margin = '8px auto 24px';
+        programSelector.insertAdjacentElement('afterend', installButton);
+      } else {
+        const footer = document.querySelector('.app-footer');
+        if (footer) {
+          const footerContent = footer.querySelector('.footer-content');
+          if (footerContent) {
+            footer.insertBefore(installButton, footerContent);
+          } else {
+            footer.prepend(installButton);
+          }
         }
       }
     });
@@ -2548,4 +2659,3 @@ console.log('- verifierEtAvancerJour()');
     bindSkinButtons();
   }
 })();
-
